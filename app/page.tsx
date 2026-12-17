@@ -7,6 +7,7 @@ const horariosAgenda = [
   { hora: "10:30", pet: "Mel", servico: "Consulta de rotina", status: "Confirmado" },
   { hora: "14:00", pet: "Simba", servico: "Retorno pós-cirúrgico", status: "Aguardando" },
   { hora: "15:30", pet: "Luna", servico: "Banho e tosa", status: "Confirmado" },
+  { hora: "17:00", pet: "Nina", servico: "Vacina antirrábica", status: "Aguardando" },
 ];
 
 const beneficios = [
@@ -168,7 +169,7 @@ export default function Home() {
           <div className="mb-5 flex items-center justify-between">
             <h2 className="font-semibold">Agenda de hoje</h2>
             <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-medium text-emerald-800">
-              4 atendimentos
+              {horariosAgenda.length} atendimentos
             </span>
           </div>
           <ul className="space-y-3">
