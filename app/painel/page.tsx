@@ -1,7 +1,15 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import {
+  ChangeEvent,
+  FormEvent,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { supabase } from "../../lib/supabase";
 
 type Status = "Aguardando" | "Confirmado" | "Concluído" | "Cancelado";
 
@@ -20,6 +28,26 @@ type Atendimento = {
   bairro: string;
   valor: number;
   formaPagamento: string;
+  pago: boolean;
+  status: Status;
+  observacoes: string;
+};
+
+type AtendimentoBanco = {
+  id: string;
+  data: string;
+  horario: string;
+  duracao: number;
+  deslocamento: number;
+  tutor: string;
+  whatsapp: string;
+  pet: string;
+  especie: string;
+  servico: string;
+  endereco: string;
+  bairro: string;
+  valor: number | string;
+  forma_pagamento: string;
   pago: boolean;
   status: Status;
   observacoes: string;
@@ -54,8 +82,6 @@ const servicos = [
   "Eutanásia humanizada",
   "Outro",
 ];
-
-const CHAVE_ARMAZENAMENTO = "pata-agenda-atendimentos";
 
 function hojeISO() {
   const hoje = new Date();
@@ -109,6 +135,28 @@ function formatarMoeda(valor: number) {
   });
 }
 
+function converterDoBanco(item: AtendimentoBanco): Atendimento {
+  return {
+    id: item.id,
+    data: item.data,
+    horario: item.horario.slice(0, 5),
+    duracao: item.duracao,
+    deslocamento: item.deslocamento,
+    tutor: item.tutor,
+    whatsapp: item.whatsapp,
+    pet: item.pet,
+    especie: item.especie,
+    servico: item.servico,
+    endereco: item.endereco,
+    bairro: item.bairro,
+    valor: Number(item.valor),
+    formaPagamento: item.forma_pagamento,
+    pago: item.pago,
+    status: item.status,
+    observacoes: item.observacoes,
+  };
+}
+
 const estiloCampo =
   "w-full rounded-xl border border-zinc-300 bg-white px-4 py-3 text-zinc-900 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100";
 
@@ -120,8 +168,10 @@ const coresStatus: Record<Status, string> = {
 };
 
 export default function Painel() {
+  const router = useRouter();
   const [atendimentos, setAtendimentos] = useState<Atendimento[]>([]);
-  const [carregado, setCarregado] = useState(false);
+  const [carregando, setCarregando] = useState(true);
+  const [salvando, setSalvando] = useState(false);
   const [formulario, setFormulario] = useState<Formulario>(formularioVazio);
   const [editandoId, setEditandoId] = useState<string | null>(null);
   const [dataSelecionada, setDataSelecionada] = useState(hojeISO());
@@ -130,25 +180,37 @@ export default function Painel() {
   const [mensagem, setMensagem] = useState("");
 
   useEffect(() => {
-    try {
-      const salvos = window.localStorage.getItem(CHAVE_ARMAZENAMENTO);
-      if (salvos) {
-        setAtendimentos(JSON.parse(salvos) as Atendimento[]);
-      }
-    } catch {
-      setAtendimentos([]);
-    }
-    setCarregado(true);
-  }, []);
+    async function carregar() {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
 
-  useEffect(() => {
-    if (carregado) {
-      window.localStorage.setItem(
-        CHAVE_ARMAZENAMENTO,
-        JSON.stringify(atendimentos)
-      );
+      if (!session) {
+        router.replace("/login");
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from("atendimentos")
+        .select("*")
+        .order("data", { ascending: true })
+        .order("horario", { ascending: true });
+
+      if (error) {
+        setErro(
+          "Não foi possível carregar os atendimentos. Confira a conexão e recarregue a página."
+        );
+      } else {
+        setAtendimentos(
+          (data as AtendimentoBanco[]).map(converterDoBanco)
+        );
+      }
+
+      setCarregando(false);
     }
-  }, [atendimentos, carregado]);
+
+    carregar();
+  }, [router]);
 
   const atendimentosDoDia = useMemo(() => {
     const termo = busca.trim().toLowerCase();
@@ -172,9 +234,9 @@ export default function Painel() {
       total: validos.length,
       confirmados: validos.filter((item) => item.status === "Confirmado")
         .length,
-       aReceber: validos
-  .filter((item) => !item.pago)
-  .reduce((soma, item) => soma + item.valor, 0),
+      aReceber: validos
+        .filter((item) => !item.pago)
+        .reduce((soma, item) => soma + item.valor, 0),
       recebido: validos
         .filter((item) => item.pago)
         .reduce((soma, item) => soma + item.valor, 0),
@@ -182,7 +244,7 @@ export default function Painel() {
   }, [atendimentosDoDia]);
 
   function atualizarCampo(
-    evento: React.ChangeEvent<
+    evento: ChangeEvent<
       HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
     >
   ) {
@@ -196,8 +258,10 @@ export default function Painel() {
     setMensagem("");
   }
 
-  function salvar(evento: FormEvent<HTMLFormElement>) {
+  async function salvar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
+    setErro("");
+    setMensagem("");
 
     if (
       !formulario.tutor.trim() ||
@@ -216,32 +280,17 @@ export default function Painel() {
       return;
     }
 
-    const novo: Atendimento = {
-      id: editandoId ?? crypto.randomUUID(),
-      data: formulario.data,
-      horario: formulario.horario,
-      duracao: Number(formulario.duracao),
-      deslocamento: Number(formulario.deslocamento),
-      tutor: formulario.tutor.trim(),
-      whatsapp: formulario.whatsapp.trim(),
-      pet: formulario.pet.trim(),
-      especie: formulario.especie,
-      servico: formulario.servico,
-      endereco: formulario.endereco.trim(),
-      bairro: formulario.bairro.trim(),
-      valor,
-      formaPagamento: formulario.formaPagamento,
-      pago: formulario.pago,
-      status: formulario.status,
-      observacoes: formulario.observacoes.trim(),
-    };
-
-    const inicioNovo = minutosDoHorario(novo.horario);
-    const fimNovo = inicioNovo + novo.duracao + novo.deslocamento;
+    const inicioNovo = minutosDoHorario(formulario.horario);
+    const fimNovo =
+      inicioNovo +
+      Number(formulario.duracao) +
+      Number(formulario.deslocamento);
 
     const conflito = atendimentos.find((item) => {
-      if (item.id === novo.id || item.data !== novo.data) return false;
-      if (item.status === "Cancelado" || novo.status === "Cancelado") {
+      if (item.id === editandoId || item.data !== formulario.data) {
+        return false;
+      }
+      if (item.status === "Cancelado" || formulario.status === "Cancelado") {
         return false;
       }
       const inicioExistente = minutosDoHorario(item.horario);
@@ -257,18 +306,64 @@ export default function Painel() {
       return;
     }
 
-    if (editandoId) {
-      setAtendimentos((anteriores) =>
-        anteriores.map((item) => (item.id === editandoId ? novo : item))
+    const dados = {
+      data: formulario.data,
+      horario: formulario.horario,
+      duracao: Number(formulario.duracao),
+      deslocamento: Number(formulario.deslocamento),
+      tutor: formulario.tutor.trim(),
+      whatsapp: formulario.whatsapp.trim(),
+      pet: formulario.pet.trim(),
+      especie: formulario.especie,
+      servico: formulario.servico,
+      endereco: formulario.endereco.trim(),
+      bairro: formulario.bairro.trim(),
+      valor,
+      forma_pagamento: formulario.formaPagamento,
+      pago: formulario.pago,
+      status: formulario.status,
+      observacoes: formulario.observacoes.trim(),
+      updated_at: new Date().toISOString(),
+    };
+
+    setSalvando(true);
+
+    const resposta = editandoId
+      ? await supabase
+          .from("atendimentos")
+          .update(dados)
+          .eq("id", editandoId)
+          .select()
+          .single()
+      : await supabase
+          .from("atendimentos")
+          .insert(dados)
+          .select()
+          .single();
+
+    setSalvando(false);
+
+    if (resposta.error || !resposta.data) {
+      setErro(
+        "Não foi possível salvar no banco de dados. Confira a conexão e tente de novo."
       );
-      setMensagem("Atendimento atualizado.");
-    } else {
-      setAtendimentos((anteriores) => [...anteriores, novo]);
-      setMensagem("Atendimento cadastrado.");
+      return;
     }
 
-    setDataSelecionada(novo.data);
-    setFormulario({ ...formularioVazio(), data: novo.data });
+    const salvo = converterDoBanco(resposta.data as AtendimentoBanco);
+
+    if (editandoId) {
+      setAtendimentos((anteriores) =>
+        anteriores.map((item) => (item.id === editandoId ? salvo : item))
+      );
+      setMensagem("Atendimento atualizado na nuvem.");
+    } else {
+      setAtendimentos((anteriores) => [...anteriores, salvo]);
+      setMensagem("Atendimento cadastrado na nuvem.");
+    }
+
+    setDataSelecionada(salvo.data);
+    setFormulario({ ...formularioVazio(), data: salvo.data });
     setEditandoId(null);
   }
 
@@ -301,11 +396,22 @@ export default function Painel() {
     setErro("");
   }
 
-  function excluir(item: Atendimento) {
+  async function excluir(item: Atendimento) {
     const confirmou = window.confirm(
       `Excluir o atendimento de ${item.pet} às ${item.horario}?`
     );
     if (!confirmou) return;
+
+    const { error } = await supabase
+      .from("atendimentos")
+      .delete()
+      .eq("id", item.id);
+
+    if (error) {
+      setErro("Não foi possível excluir. Confira a conexão e tente de novo.");
+      return;
+    }
+
     setAtendimentos((anteriores) =>
       anteriores.filter((atual) => atual.id !== item.id)
     );
@@ -313,18 +419,47 @@ export default function Painel() {
     setMensagem("Atendimento excluído.");
   }
 
-  function alterarStatus(id: string, status: Status) {
+  async function alterarStatus(id: string, status: Status) {
+    const { error } = await supabase
+      .from("atendimentos")
+      .update({ status, updated_at: new Date().toISOString() })
+      .eq("id", id);
+
+    if (error) {
+      setErro("Não foi possível mudar o status. Tente de novo.");
+      return;
+    }
+
     setAtendimentos((anteriores) =>
       anteriores.map((item) => (item.id === id ? { ...item, status } : item))
     );
   }
 
-  function alternarPago(id: string) {
+  async function alternarPago(item: Atendimento) {
+    const { error } = await supabase
+      .from("atendimentos")
+      .update({
+        pago: !item.pago,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", item.id);
+
+    if (error) {
+      setErro("Não foi possível mudar o pagamento. Tente de novo.");
+      return;
+    }
+
     setAtendimentos((anteriores) =>
-      anteriores.map((item) =>
-        item.id === id ? { ...item, pago: !item.pago } : item
+      anteriores.map((atual) =>
+        atual.id === item.id ? { ...atual, pago: !atual.pago } : atual
       )
     );
+  }
+
+  async function sair() {
+    await supabase.auth.signOut();
+    router.replace("/login");
+    router.refresh();
   }
 
   function linkWhatsApp(item: Atendimento) {
@@ -337,27 +472,44 @@ export default function Painel() {
   }
 
   function linkMapa(item: Atendimento) {
-    const destino = encodeURIComponent(
-      `${item.endereco}, ${item.bairro}`
-    );
+    const destino = encodeURIComponent(`${item.endereco}, ${item.bairro}`);
     return `https://www.google.com/maps/search/?api=1&query=${destino}`;
+  }
+
+  if (carregando) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-emerald-50 px-6 text-zinc-900">
+        <p className="rounded-3xl bg-white p-8 font-semibold shadow-xl shadow-emerald-900/10">
+          🐾 Carregando seus atendimentos...
+        </p>
+      </main>
+    );
   }
 
   return (
     <main className="min-h-screen bg-emerald-50 text-zinc-900">
-      <header className="mx-auto flex w-full max-w-7xl items-center justify-between px-6 py-6">
+      <header className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-6">
         <span className="text-xl font-bold tracking-tight">
           🐾 Pata<span className="text-emerald-600">Agenda</span>
           <span className="ml-3 rounded-full bg-emerald-100 px-3 py-1 text-xs font-medium text-emerald-800">
             Painel da veterinária
           </span>
         </span>
-        <Link
-          href="/"
-          className="rounded-full border border-emerald-600 px-5 py-2.5 text-sm font-semibold text-emerald-700 transition hover:bg-emerald-100"
-        >
-          Ver página pública
-        </Link>
+        <div className="flex flex-wrap gap-3">
+          <Link
+            href="/"
+            className="rounded-full border border-emerald-600 px-5 py-2.5 text-sm font-semibold text-emerald-700 transition hover:bg-emerald-100"
+          >
+            Ver página pública
+          </Link>
+          <button
+            type="button"
+            onClick={sair}
+            className="rounded-full bg-zinc-900 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-zinc-700"
+          >
+            Sair
+          </button>
+        </div>
       </header>
 
       <section className="mx-auto w-full max-w-7xl px-6 pb-16">
@@ -371,11 +523,11 @@ export default function Painel() {
             <p className="mt-1 text-3xl font-bold">{resumo.confirmados}</p>
           </div>
           <div className="rounded-3xl bg-white p-5 shadow-sm">
-  <p className="text-sm text-zinc-500">A receber</p>
-  <p className="mt-1 text-3xl font-bold">
-    {formatarMoeda(resumo.aReceber)}
-  </p>
-</div>
+            <p className="text-sm text-zinc-500">A receber</p>
+            <p className="mt-1 text-3xl font-bold">
+              {formatarMoeda(resumo.aReceber)}
+            </p>
+          </div>
           <div className="rounded-3xl bg-white p-5 shadow-sm">
             <p className="text-sm text-zinc-500">Já recebido</p>
             <p className="mt-1 text-3xl font-bold text-emerald-700">
@@ -678,9 +830,14 @@ export default function Painel() {
 
               <button
                 type="submit"
-                className="w-full rounded-full bg-emerald-600 px-7 py-4 font-semibold text-white transition hover:bg-emerald-700"
+                disabled={salvando}
+                className="w-full rounded-full bg-emerald-600 px-7 py-4 font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {editandoId ? "Salvar alterações" : "Cadastrar atendimento"}
+                {salvando
+                  ? "Salvando na nuvem..."
+                  : editandoId
+                    ? "Salvar alterações"
+                    : "Cadastrar atendimento"}
               </button>
 
               {editandoId && (
@@ -737,8 +894,7 @@ export default function Painel() {
               )}
 
               {atendimentosDoDia.map((item) => {
-                const fim =
-                  minutosDoHorario(item.horario) + item.duracao;
+                const fim = minutosDoHorario(item.horario) + item.duracao;
                 return (
                   <article
                     key={item.id}
@@ -801,10 +957,12 @@ export default function Painel() {
 
                       <button
                         type="button"
-                        onClick={() => alternarPago(item.id)}
+                        onClick={() => alternarPago(item)}
                         className="rounded-full bg-white px-4 py-2 text-sm font-semibold text-emerald-700 transition hover:bg-emerald-100"
                       >
-                        {item.pago ? "Desmarcar pagamento" : "Marcar como pago"}
+                        {item.pago
+                          ? "Desmarcar pagamento"
+                          : "Marcar como pago"}
                       </button>
 
                       {item.whatsapp && (
@@ -848,11 +1006,9 @@ export default function Painel() {
               })}
             </div>
 
-            <p className="mt-6 rounded-2xl bg-amber-50 p-4 text-sm leading-relaxed text-amber-900">
-              ⚠️ Nesta primeira versão, os dados ficam salvos apenas neste
-              navegador. O próximo passo é ligar banco de dados na nuvem e
-              login, para ela acessar do celular e do computador com os mesmos
-              atendimentos.
+            <p className="mt-6 rounded-2xl bg-emerald-50 p-4 text-sm leading-relaxed text-emerald-900">
+              ☁️ Os atendimentos agora ficam salvos na nuvem, protegidos pelo
+              login. O mesmo painel pode ser aberto no computador e no celular.
             </p>
           </div>
         </div>
