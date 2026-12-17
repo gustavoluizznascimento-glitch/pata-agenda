@@ -93,7 +93,7 @@ function hojeISO() {
 
 function formularioVazio(): Formulario {
   return {
-    data: hojeISO(),
+    data: "",
     horario: "09:00",
     duracao: "60",
     deslocamento: "30",
@@ -174,7 +174,7 @@ export default function Painel() {
   const [salvando, setSalvando] = useState(false);
   const [formulario, setFormulario] = useState<Formulario>(formularioVazio);
   const [editandoId, setEditandoId] = useState<string | null>(null);
-  const [dataSelecionada, setDataSelecionada] = useState(hojeISO());
+  const [dataSelecionada, setDataSelecionada] = useState("");
   const [busca, setBusca] = useState("");
   const [erro, setErro] = useState("");
   const [mensagem, setMensagem] = useState("");
@@ -208,6 +208,9 @@ export default function Painel() {
 
       setCarregando(false);
     }
+
+    setDataSelecionada(hojeISO());
+    setFormulario((anterior) => ({ ...anterior, data: hojeISO() }));
 
     carregar();
   }, [router]);
